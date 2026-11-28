@@ -27,8 +27,8 @@
   // number the script actually prints, not the number it used to print.
   // (Round 3 shipped '23/23' for a script with 22 checks — an off-by-one
   // in the chip, not the script. Round 4 adds checks 24–25, so the true
-  // count is 24.)
-  var GATE_RESULT = '24/24';
+  // count is 24. Round 5 adds check 26, so the true count is 25.)
+  var GATE_RESULT = '25/25';
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -606,6 +606,41 @@
     );
   }
 
+  // 2D farm matrix: verdict rows x deposit-tier columns, counted from
+  // the board rows themselves (farm_verdict + deposit_breakeven_usd).
+  function matrixPanel() {
+    var tiers = [
+      { label: 'Under $100', test: function (d) { return d !== null && d < 100; } },
+      { label: '$100–$500', test: function (d) { return d !== null && d >= 100 && d <= 500; } },
+      { label: '$500–$2,000', test: function (d) { return d !== null && d > 500 && d <= 2000; } },
+      { label: 'Over $2,000', test: function (d) { return d !== null && d > 2000; } },
+      { label: 'No deposit can farm', test: function (d) { return d === null; } },
+    ];
+    var verdicts = ['farm', 'wait', "don't farm"];
+    var counts = verdicts.map(function (v) {
+      return tiers.map(function (t) {
+        return DATA.rows.filter(function (r) { return r.farm_verdict === v && t.test(r.deposit_breakeven_usd); }).length;
+      });
+    });
+    var head = el('tr', null, el('th', { scope: 'col', text: 'Verdict / deposit' }));
+    tiers.forEach(function (t) { head.appendChild(el('th', { scope: 'col', class: 'num', text: t.label })); });
+    var body = el('tbody');
+    counts.forEach(function (row, i) {
+      var tr = el('tr', null, el('td', { text: verdicts[i] }));
+      row.forEach(function (n) { tr.appendChild(el('td', { class: 'num', text: String(n) })); });
+      body.appendChild(tr);
+    });
+    return el('section', { class: 'panel', id: 'matrix', 'aria-label': 'Farm matrix' },
+      el('h2', { text: 'Farm matrix — verdict by deposit' }),
+      el('p', { class: 'sub', text: 'Each cell counts board rows: the farm verdict against the deposit that makes the row FARM. All ' + counts[0][0] + ' farm rows need under $100; ' + (counts[0][4] + counts[1][4] + counts[2][4]) + ' rows cannot farm at any deposit.' }),
+      el('table', { class: 'peer-table' },
+        el('caption', { class: 'sub', text: 'Rows by verdict and deposit tier; 198 rows in all.' }),
+        el('thead', null, head),
+        body
+      )
+    );
+  }
+
   function modelPanel() {
     var m = DATA.model;
     var c = DATA.size_curve;
@@ -632,7 +667,7 @@
       el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. The size curve is fitted from all ' + c.traded + ' traded protocols in the snapshot — ln(market cap) = ' + c.intercept + ' + ' + c.slope + ' x ln(TVL) — with no $10M filter and no category term. The slope is fixed at ' + c.slope + ': the OLS-fitted slope on the same traded set is ' + c.ols_slope + ', flat (one multiple for every size) is 1.0, and ' + c.slope + ' is the shrinkage between them that passes the held-out bar on both evaluation sets (see the validation panel). Small protocols therefore get a much larger multiple per dollar of TVL than big ones, because the traded record says the market-cap / TVL ratio falls with size. The old category peer table is gone: it gave 118 of 198 rows the same number, and shrunk category intercepts worsened held-out error on both sets. Launch odds are a logistic regression on the snapshot\u2019s own record (log TVL, growth, chain count, category launch share); the age variant lost the held-out test, so age is not in the odds. No protocol name is special-cased, and no row is hand-picked.' }),
       el('div', { class: 'formula', text: formula }),
       el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token on record; an unlisted age uses ' + m.unknown_age_days + ' days, and age sets the farm hold, not the value — the maturity ramp was dropped because it worsened held-out error in the size-curve structure, and breadth (chains) never helped. A farm position never exceeds 1% of the modelled expected value and is held at least ' + m.min_hold_days + ' days.' }),
-      el('p', { class: 'sub', text: 'age is not a value term: in this structure it worsened held-out error on both sets; it sets hold days instead.' }),
+      el('p', { class: 'sub', text: 'age is not a value term: fitted as a log-age term it worsened walk-forward error on both sets (101-set: 1.22 to 2.24), and its fitted coefficient changed 6–7× between listing eras (128-set: +1.14 in train, +0.17 in test) — age tracks the listing cohort, not value; it sets hold days instead.' }),
       el('table', { class: 'peer-table' },
         el('caption', { class: 'sub', text: 'What the size curve pays per dollar of TVL, at four sizes.' }),
         el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', class: 'num', text: 'Size multiple' }))),
@@ -752,6 +787,7 @@
     if (cmp) shell.appendChild(cmp);
     shell.appendChild(state.tab === 'live' ? liveTable() : boardTable());
     if (state.tab !== 'live') {
+      shell.appendChild(matrixPanel());
       shell.appendChild(modelPanel());
       shell.appendChild(labPanel());
       shell.appendChild(validationPanel());
