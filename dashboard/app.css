@@ -1,4 +1,4 @@
-/* Token Radar — radar-4 dashboard. Deep navy, amber signal, teal gains. */
+/* Token Radar dashboard. */
 :root {
   --bg: #0b1220;
   --panel: #111c2e;
@@ -31,10 +31,6 @@ body {
 .lede { margin: 18px 0; }
 .lede h1 { font-size: 27px; line-height: 1.2; margin: 0 0 8px; }
 .lede p { color: var(--muted); margin: 0 0 16px; max-width: 720px; }
-.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.fact { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
-.fact span { display: block; color: var(--muted); font-size: 12.5px; }
-.fact b { font-size: 21px; }
 .controls { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin: 6px 0 12px; }
 .field label, .field .sub { display: block; color: var(--muted); font-size: 12.5px; margin-bottom: 4px; }
 .field input, .field select {
@@ -69,7 +65,6 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
 .pos { color: var(--teal); }
 .neg { color: var(--red); }
 .status { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.status.heat { border-color: var(--amber); color: var(--amber); }
 .formula {
   background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   padding: 10px 12px; font-family: ui-monospace, Menlo, Consolas, monospace;
@@ -105,9 +100,7 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
 .steps { margin: 0; padding-left: 20px; }
 .steps li { margin-bottom: 6px; }
 .steps .cost { display: block; color: var(--muted); font-size: 13px; }
-.heat-note { border: 1px solid var(--amber); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13.5px; }
 .foot { color: var(--muted); font-size: 12.5px; }
-/* Radar-4: charts, compare view, claims/limits. */
 .charts .chart-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 14px; }
 .chart h3 { margin: 10px 0 6px; font-size: 15px; }
 .chart svg { width: 100%; height: auto; display: block; }
@@ -121,14 +114,14 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
 .compare .chip { margin-top: 12px; cursor: pointer; font: inherit; background: var(--panel-2); color: var(--text); }
 .limits { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
 .limits li { margin-bottom: 6px; }
-/* Radar-5 round 4: model lab / what-if and export. */
 .lab-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 10px 0; }
 .lab-grid .field input[type="range"] { background: none; border: 0; padding: 0; min-width: 0; width: 100%; }
 .lab-dl { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 @media (max-width: 700px) {
-  .facts { grid-template-columns: repeat(2, 1fr); }
   .lede h1 { font-size: 22px; }
   .equation { grid-template-columns: 1fr; }
   .charts .chart-grid, .compare-grid { grid-template-columns: 1fr; }
   .lab-grid { grid-template-columns: 1fr; }
 }
+.ladder h3 { margin: 14px 0 4px; font-size: 15px; }
+.ladder th, .ladder td { padding: 5px 10px; }
