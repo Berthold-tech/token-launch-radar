@@ -1,4 +1,4 @@
-/* Token Radar — radar-3 dashboard. Deep navy, amber signal, teal gains. */
+/* Token Radar — radar-4 dashboard. Deep navy, amber signal, teal gains. */
 :root {
   --bg: #0b1220;
   --panel: #111c2e;
@@ -107,8 +107,23 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
 .steps .cost { display: block; color: var(--muted); font-size: 13px; }
 .heat-note { border: 1px solid var(--amber); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13.5px; }
 .foot { color: var(--muted); font-size: 12.5px; }
+/* Radar-4: charts, compare view, claims/limits. */
+.charts .chart-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 14px; }
+.chart h3 { margin: 10px 0 6px; font-size: 15px; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart .sub { margin-top: 6px; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.compare-col h3 { margin: 0 0 8px; font-size: 16px; }
+.compare-col h3 a { color: var(--text); text-decoration: none; border-bottom: 1px solid var(--amber); }
+.compare .eq { display: grid; grid-template-columns: 1fr; gap: 5px; }
+.compare .eq div { display: flex; justify-content: space-between; border-bottom: 1px dashed var(--line); padding-bottom: 5px; }
+.compare .eq span { color: var(--muted); }
+.compare .chip { margin-top: 12px; cursor: pointer; font: inherit; background: var(--panel-2); color: var(--text); }
+.limits { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
+.limits li { margin-bottom: 6px; }
 @media (max-width: 700px) {
   .facts { grid-template-columns: repeat(2, 1fr); }
   .lede h1 { font-size: 22px; }
   .equation { grid-template-columns: 1fr; }
+  .charts .chart-grid, .compare-grid { grid-template-columns: 1fr; }
 }

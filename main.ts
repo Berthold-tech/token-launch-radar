@@ -1,4 +1,4 @@
-// Token Radar — radar-2 entry (Node 22, standard library only).
+// Token Radar — radar-4 entry (Node 22, standard library only).
 //
 // Reads the sealed snapshot, scores every rankable pre-token protocol
 // with the model in lib/model.ts, writes the ranked board to
@@ -53,7 +53,7 @@ const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
 
-// radar-3: validate first, then build with the fitted model. The
+// radar-4: validate first, then build with the fitted model. The
 // validation is deterministic, so two runs still write the same bytes.
 const validation = validateAll(snapshot, MODEL);
 const summary: ValidationSummary = {
@@ -80,6 +80,8 @@ const summary: ValidationSummary = {
   range_log_q10: validation.range.log_q10,
   range_log_q90: validation.range.log_q90,
   range_walk_forward_coverage: validation.range.walk_forward_coverage,
+  placebo_walk_forward_median: validation.placebo.walk_forward_median,
+  placebo_leave_one_out_median: validation.placebo.leave_one_out_median,
 };
 const { board, radar } = buildRadar(snapshot, validation.effective_model, {
   oddsModel: validation.odds_model,

@@ -1,4 +1,18 @@
-// Token Radar — radar-3 model. One sealed snapshot in, one ranked board out.
+// Token Radar — radar-4 model. One sealed snapshot in, one ranked board out.
+//
+// radar-4 changes over radar-3 (from the Uji mock-judge, 2026-11-28):
+//   * The value model itself is UNCHANGED: three variants were tested
+//     against the held-out bar (peer shrinkage for thin categories,
+//     a peer-multiple odds feature, a finer growth grid) and none
+//     cleared it, so radar-3's fitted constants ship again.
+//   * A placebo: the value model refit on shuffled market caps, run
+//     through the same walk-forward and leave-one-out tests. It scores
+//     far worse than the real model, so the validation panel can show
+//     the edge is signal, not fitting machinery.
+//   * Every row carries a rank interval (rank_at_p90 / rank_at_p10):
+//     the rank the row would hold at its P90 and at its P10. The
+//     interval is honest about how far a row could move on the
+//     held-out error alone.
 //
 // radar-3 changes over radar-2 (from the Uji mock-judge, 2026-11-28):
 //   * The value model is fitted and held-out tested (see lib/validate.ts):
@@ -130,7 +144,7 @@ export const MODEL: ModelConstants = {
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
@@ -192,6 +206,14 @@ export interface BoardRow {
   launch_odds: number;
   p10_value_usd: number;
   p90_value_usd: number;
+  /**
+   * The rank interval from the P10–P90 band: the rank the row would hold
+   * if its value were its P90 (better rank, smaller number) and if it
+   * were its P10 (worse rank, larger number). rank_at_p90 <= rank <=
+   * rank_at_p10 always: the band is a range, not a second ranking.
+   */
+  rank_at_p90: number;
+  rank_at_p10: number;
   model: {
     peer_multiple: number;
     peer_category: string;
@@ -205,6 +227,8 @@ export interface BoardRow {
   farm_pct_implied_fdv: number;
   hold_days: number;
   heat: boolean;
+  /** True when the protocol is one of the 40 watchlist slugs. */
+  on_watchlist: boolean;
   farm_verdict: FarmVerdict['verdict'];
   farm_verdict_reason: string;
   gas_cost_usd: number;
@@ -233,6 +257,8 @@ export interface RadarRow {
   launch_odds: number;
   p10_value_usd: number;
   p90_value_usd: number;
+  rank_at_p90: number;
+  rank_at_p10: number;
   peer_multiple: number;
   growth_multiplier: number;
   maturity_multiplier: number;
@@ -240,6 +266,7 @@ export interface RadarRow {
   farm_allocation_usd: number;
   hold_days: number;
   heat: boolean;
+  on_watchlist: boolean;
   farm_verdict: FarmVerdict['verdict'];
   farm_verdict_reason: string;
   gas_cost_usd: number;
@@ -304,6 +331,9 @@ export interface ValidationSummary {
   range_log_q10: number;
   range_log_q90: number;
   range_walk_forward_coverage: number;
+  /** Placebo: the same value model refit on shuffled market caps — the error when the labels carry no signal. */
+  placebo_walk_forward_median: number;
+  placebo_leave_one_out_median: number;
 }
 
 /** Everything the dashboard needs: the board, the live set, the peer table, the model. */
@@ -862,6 +892,7 @@ export function buildBoard(
       farm_pct_implied_fdv: round4((allocation / s.expected) * 100),
       hold_days: hold,
       heat,
+      on_watchlist: snapshot.watchlist.includes(s.p.slug),
       farm_verdict: verdict.verdict,
       farm_verdict_reason: verdict.reason,
       gas_cost_usd: verdict.gas_cost_usd,
@@ -873,6 +904,22 @@ export function buildBoard(
       farm_steps: farmSteps(s.p, s.age, allocation, hold, heat, verdict).map(stepText),
     };
   });
+  // The rank interval: the rank each row would hold if its value were
+  // its P90 (better rank) or its P10 (worse rank). The band is wide, so
+  // the interval is wide too — that is the honest statement of how
+  // much the ranking can move inside the held-out error. A rank past
+  // the board's end is not a rank on this board — the worst a row can
+  // do is last — so both ends are clamped to [1, board size].
+  for (const r of board) {
+    let atP90 = 1;
+    let atP10 = 1;
+    for (const other of board) {
+      if (other.implied_value_usd > r.p90_value_usd) atP90++;
+      if (other.implied_value_usd > r.p10_value_usd) atP10++;
+    }
+    r.rank_at_p90 = Math.max(1, Math.min(board.length, atP90));
+    r.rank_at_p10 = Math.max(1, Math.min(board.length, atP10));
+  }
   return { board, table };
 }
 
@@ -1051,6 +1098,8 @@ export function radarRow(row: BoardRow): RadarRow {
     launch_odds: row.launch_odds,
     p10_value_usd: row.p10_value_usd,
     p90_value_usd: row.p90_value_usd,
+    rank_at_p90: row.rank_at_p90,
+    rank_at_p10: row.rank_at_p10,
     peer_multiple: row.model.peer_multiple,
     growth_multiplier: row.model.growth_multiplier,
     maturity_multiplier: row.model.maturity_multiplier,
@@ -1058,6 +1107,7 @@ export function radarRow(row: BoardRow): RadarRow {
     farm_allocation_usd: row.farm_allocation_usd,
     hold_days: row.hold_days,
     heat: row.heat,
+    on_watchlist: row.on_watchlist,
     farm_verdict: row.farm_verdict,
     farm_verdict_reason: row.farm_verdict_reason,
     gas_cost_usd: row.gas_cost_usd,

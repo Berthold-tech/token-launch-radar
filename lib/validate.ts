@@ -89,6 +89,8 @@ export interface ValidationResult {
   odds: OddsResult;
   /** The shipped odds model, refit on all 758 protocols. */
   odds_model: OddsModel;
+  /** The placebo: the shipped value model refit on shuffled market caps. */
+  placebo: { walk_forward_median: number; leave_one_out_median: number };
 }
 
 export interface OddsResult {
@@ -437,10 +439,79 @@ export function fitOdds(snapshot: Snapshot): { model: OddsModel; result: OddsRes
   };
 }
 
+/** The placebo: the shipped value model refit on shuffled market caps.
+ *  The labels are shuffled deterministically (Fisher–Yates with an LCG,
+ *  seed 42) among the traded protocols, so TVL no longer predicts market
+ *  cap. A model that beats its placebo has found signal; one that does
+ *  not is fitting noise. The split is the same walk-forward split the
+ *  real validation uses, so the two errors are directly comparable. */
+export function placeboValue(
+  snapshot: Snapshot,
+  model: ModelConstants,
+  flags: TermFlags,
+  growthWeight: number,
+): { walk_forward_median: number; leave_one_out_median: number } {
+  const traded = snapshot.protocols.filter(
+    (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= model.peer_min_tvl,
+  );
+  const mcaps = traded.map((p) => p.mcap_usd as number);
+  let s = 42;
+  const next = (): number => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  for (let i = mcaps.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    const tmp = mcaps[i]!;
+    mcaps[i] = mcaps[j]!;
+    mcaps[j] = tmp;
+  }
+  const shuffled = traded.map((p, i) => ({ ...p, mcap_usd: mcaps[i]! }));
+  const dated = shuffled
+    .filter((p) => p.listed_at !== null)
+    .sort((a, b) =>
+      (a.listed_at as string) < (b.listed_at as string)
+        ? -1
+        : (a.listed_at as string) > (b.listed_at as string)
+          ? 1
+          : a.slug < b.slug
+            ? -1
+            : 1,
+    );
+  const cut = Math.floor(dated.length * 0.7);
+  const train = dated.slice(0, cut);
+  const test = dated.slice(cut);
+  const wf = summarise(
+    test.map((p) =>
+      logError(predictWith(p, snapshot.as_of, train, model, flags, growthWeight), p.mcap_usd as number),
+    ),
+  );
+  const loo = summarise(
+    shuffled.map((p, i) => {
+      const others = shuffled.filter((_, j) => j !== i);
+      return logError(
+        predictWith(p, snapshot.as_of, others, model, flags, growthWeight),
+        p.mcap_usd as number,
+      );
+    }),
+  );
+  return { walk_forward_median: wf.median_abs_log_error, leave_one_out_median: loo.median_abs_log_error };
+}
+
 /** Full validation: value model + odds + range calibration. */
 export function validateAll(snapshot: Snapshot, model: ModelConstants): ValidationResult {
   const v = validateValue(snapshot, model);
   const { model: oddsModel, result: odds } = fitOdds(snapshot);
+  const placebo = placeboValue(
+    snapshot,
+    model,
+    {
+      growth: v.terms.growth.kept,
+      maturity: v.terms.maturity.kept,
+      breadth: v.terms.breadth.kept,
+    },
+    v.chosen_growth_weight,
+  );
   const residuals = [...v.rangeInputs.looResiduals].sort((a, b) => a - b);
   const q10 = residuals[Math.floor(0.1 * residuals.length)]!;
   const q90 = residuals[Math.floor(0.9 * residuals.length)]!;
@@ -468,5 +539,6 @@ export function validateAll(snapshot: Snapshot, model: ModelConstants): Validati
     },
     odds,
     odds_model: oddsModel,
+    placebo,
   };
 }
