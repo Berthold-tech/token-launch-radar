@@ -121,9 +121,14 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
 .compare .chip { margin-top: 12px; cursor: pointer; font: inherit; background: var(--panel-2); color: var(--text); }
 .limits { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
 .limits li { margin-bottom: 6px; }
+/* Radar-5 round 4: model lab / what-if and export. */
+.lab-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 10px 0; }
+.lab-grid .field input[type="range"] { background: none; border: 0; padding: 0; min-width: 0; width: 100%; }
+.lab-dl { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 @media (max-width: 700px) {
   .facts { grid-template-columns: repeat(2, 1fr); }
   .lede h1 { font-size: 22px; }
   .equation { grid-template-columns: 1fr; }
   .charts .chart-grid, .compare-grid { grid-template-columns: 1fr; }
+  .lab-grid { grid-template-columns: 1fr; }
 }

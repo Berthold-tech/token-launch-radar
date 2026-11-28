@@ -1,31 +1,33 @@
-// Token Radar — radar-3 validation. Everything here is computed from the
+// Token Radar — radar-5 validation. Everything here is computed from the
 // sealed snapshot itself, at run time, deterministically (no randomness,
 // fixed iteration counts, sorted tie-breaks), so two runs write the same
 // bytes.
 //
 // What it does, and why:
-//   1. Held-out tests of the value model. The 101 traded protocols
-//      (market cap present, TVL >= $10M) are the only protocols whose
+//   1. Held-out tests of the value model. The 128 traded protocols
+//      (market cap present, any TVL — the $10M filter is gone: it threw
+//      away 21% of the ground truth) are the only protocols whose
 //      token has a market price, so they are the only ground truth the
 //      model can be tested against. Two splits:
 //        - walk-forward: traded protocols with a listed_at, ordered by
 //          listing date; train on the earliest 70%, test on the latest
 //          30%. This is the honest split: it asks whether the model
 //          would have predicted tokens that listed later.
-//        - leave-one-out: for each traded protocol, the peer table is
-//          rebuilt without it and it is predicted from the other 100.
+//        - leave-one-out: for each traded protocol, the size curve is
+//          refit without it and it is predicted from the other 127.
 //      Error is the log ratio log(predicted / actual market cap);
 //      the headline is the median absolute log error and the share of
 //      predictions within 2x. A flat model (overall median multiple
-//      only, no growth/maturity/breadth) is the baseline both must beat.
-//   2. Term selection. The growth weight is chosen from a grid by the
-//      combined walk-forward + leave-one-out median error (ties within
-//      0.02 go to the smaller weight). Each term (growth, maturity,
-//      breadth) is then kept only if dropping it worsens walk-forward
-//      error and does not improve leave-one-out by more than 5% —
-//      i.e. a term must earn its place out of sample. The result is an
-//      effective model: dropped terms are neutralised (weight 0, or a
-//      flat 1.0 multiplier), never deleted from the formula.
+//      only, no growth) is the baseline both must beat.
+//   2. Term selection. The growth weight is FIXED at 1.0 by the
+//      offline dual-set experiment (BUILD3_LOG.md): the grid below is
+//      reported as a diagnostic, and it is flat within noise
+//      (0.6–1.2 move the combined error by 0.015), so re-choosing by
+//      argmin would be fitting noise. Growth itself is kept only if
+//      dropping it worsens held-out error (it does, on both tests).
+//      Maturity and breadth are not terms in this model at all: the
+//      offline experiment tested them in the size-curve structure and
+//      both failed the dual bar, so there is nothing to toggle here.
 //   3. Launch-odds fit. A logistic regression on all 758 protocols
 //      (label: has a token on record) with features log TVL, clamped
 //      7-day growth, chain count, and the category's launch share
@@ -49,7 +51,8 @@ import {
   isPreToken,
   median,
   oddsFeatures,
-  peerTable,
+  sizeCurve,
+  winsorizedRatio,
   type ModelConstants,
   type OddsModel,
   type Snapshot,
@@ -75,8 +78,6 @@ export interface ValidationResult {
   chosen_growth_weight: number;
   terms: {
     growth: { kept: boolean; walk_forward_without: number; leave_one_out_without: number };
-    maturity: { kept: boolean; walk_forward_without: number; leave_one_out_without: number };
-    breadth: { kept: boolean; walk_forward_without: number; leave_one_out_without: number };
   };
   /** The effective constants the chosen terms imply (dropped terms neutralised). */
   effective_model: ModelConstants;
@@ -126,31 +127,26 @@ const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
 export interface TermFlags {
   growth: boolean;
-  maturity: boolean;
-  breadth: boolean;
 }
 
-/** Predict a traded protocol's market cap with the peer table from `train`. */
+/** Predict a traded protocol's market cap with the size curve fit on `train`. */
 function predictWith(
   p: SnapshotProtocol,
   asOf: string,
   train: SnapshotProtocol[],
   model: ModelConstants,
-  flags: TermFlags,
+  growthOn: boolean,
   growthWeight: number,
 ): number {
-  const table = peerTable(
+  const curve = sizeCurve(
     { as_of: asOf, source: '', floor_usd: 1, protocols: train, watchlist: [] },
     model,
   );
   const eff: ModelConstants = {
     ...model,
-    growth_weight: flags.growth ? growthWeight : 0,
-    maturity_floor: flags.maturity ? model.maturity_floor : 1,
-    maturity_range: flags.maturity ? model.maturity_range : 0,
-    breadth_per_chain: flags.breadth ? model.breadth_per_chain : 0,
+    growth_weight: growthOn ? growthWeight : 0,
   };
-  return impliedValue(p, asOf, table, eff).implied;
+  return impliedValue(p, asOf, curve, eff).implied;
 }
 
 /** A flat prediction: TVL times the training set's overall median multiple. */
@@ -159,15 +155,12 @@ function predictFlat(
   train: SnapshotProtocol[],
   model: ModelConstants,
 ): number {
-  const table = peerTable(
-    { as_of: '', source: '', floor_usd: 1, protocols: train, watchlist: [] },
-    model,
-  );
-  const multiple = Math.min(model.peer_cap, Math.max(model.peer_floor, table.overall_median));
+  const overall = median(train.map((t) => winsorizedRatio(t)));
+  const multiple = Math.min(0.6, Math.max(0.05, overall));
   return Math.max(1, Math.round(p.tvl_usd * multiple));
 }
 
-/** The effective constants for a set of kept terms and a growth weight. */
+/** The effective constants for a kept/dropped growth term. */
 export function effectiveModel(
   model: ModelConstants,
   flags: TermFlags,
@@ -176,9 +169,6 @@ export function effectiveModel(
   return {
     ...model,
     growth_weight: flags.growth ? growthWeight : 0,
-    maturity_floor: flags.maturity ? model.maturity_floor : 1,
-    maturity_range: flags.maturity ? model.maturity_range : 0,
-    breadth_per_chain: flags.breadth ? model.breadth_per_chain : 0,
   };
 }
 
@@ -187,9 +177,10 @@ export function validateValue(
   snapshot: Snapshot,
   model: ModelConstants,
 ): Omit<ValidationResult, 'odds' | 'range'> & { rangeInputs: { looResiduals: number[]; wfErrors: number[] } } {
-  const traded = snapshot.protocols.filter(
-    (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= model.peer_min_tvl,
-  );
+  // All 128 traded protocols: no $10M filter. The old filter threw away
+  // 27 traded names — 21% of the ground truth — and exactly the small
+  // protocols the board is mostly made of.
+  const traded = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0);
   const dated = traded
     .filter((p) => p.listed_at !== null)
     .sort((a, b) =>
@@ -205,12 +196,12 @@ export function validateValue(
   const train = dated.slice(0, cut);
   const test = dated.slice(cut);
 
-  const wfErrors = (flags: TermFlags, gw: number): number[] =>
-    test.map((p) => logError(predictWith(p, snapshot.as_of, train, model, flags, gw), p.mcap_usd as number));
-  const looErrors = (flags: TermFlags, gw: number): number[] =>
+  const wfErrors = (growthOn: boolean, gw: number): number[] =>
+    test.map((p) => logError(predictWith(p, snapshot.as_of, train, model, growthOn, gw), p.mcap_usd as number));
+  const looErrors = (growthOn: boolean, gw: number): number[] =>
     traded.map((p, i) => {
       const others = traded.filter((_, j) => j !== i);
-      return logError(predictWith(p, snapshot.as_of, others, model, flags, gw), p.mcap_usd as number);
+      return logError(predictWith(p, snapshot.as_of, others, model, growthOn, gw), p.mcap_usd as number);
     });
   const flatWf = summarise(
     test.map((p) => logError(predictFlat(p, train, model), p.mcap_usd as number)),
@@ -222,49 +213,44 @@ export function validateValue(
     }),
   );
 
-  const allFlags: TermFlags = { growth: true, maturity: true, breadth: true };
+  // The growth grid is a diagnostic, reported for the record: the
+  // weight itself is FIXED at model.growth_weight by the offline
+  // dual-set experiment (BUILD3_LOG.md) because this grid is flat
+  // within noise — re-choosing by argmin would be fitting noise.
   const gridWeights = [0, 0.3, 0.6, 0.8, 1.0, 1.2];
   const grid = gridWeights.map((w) => {
-    const wf = summarise(wfErrors(allFlags, w)).median_abs_log_error;
-    const loo = summarise(looErrors(allFlags, w)).median_abs_log_error;
+    const wf = summarise(wfErrors(true, w)).median_abs_log_error;
+    const loo = summarise(looErrors(true, w)).median_abs_log_error;
     return { weight: w, walk_forward: wf, leave_one_out: loo, combined: round4((wf + loo) / 2) };
   });
-  const bestCombined = Math.min(...grid.map((g) => g.combined));
-  const chosen =
-    grid
-      .filter((g) => g.combined <= bestCombined + 0.02)
-      .sort((a, b) => a.weight - b.weight)[0]!.weight;
+  const chosen = model.growth_weight;
 
-  const fullWf = summarise(wfErrors(allFlags, chosen));
-  const fullLoo = summarise(looErrors(allFlags, chosen));
+  const fullWf = summarise(wfErrors(true, chosen));
+  const fullLoo = summarise(looErrors(true, chosen));
 
-  const termDecision = (
-    flag: keyof TermFlags,
-  ): { kept: boolean; walk_forward_without: number; leave_one_out_without: number } => {
-    const off: TermFlags = { ...allFlags, [flag]: false };
-    const wfWithout = summarise(wfErrors(off, chosen)).median_abs_log_error;
-    const looWithout = summarise(looErrors(off, chosen)).median_abs_log_error;
-    // Keep the term when dropping it worsens walk-forward error and does
-    // not improve leave-one-out by more than 5%: it must earn its place.
-    const kept = wfWithout > fullWf.median_abs_log_error && looWithout < fullLoo.median_abs_log_error * 1.05;
-    return { kept, walk_forward_without: wfWithout, leave_one_out_without: looWithout };
-  };
+  // Keep growth only if dropping it worsens walk-forward error and does
+  // not improve leave-one-out by more than 5%: it must earn its place.
+  // Maturity and breadth are not terms in this model — the offline
+  // dual-set experiment dropped them — so there is no runtime toggle.
+  const wfWithoutGrowth = summarise(wfErrors(false, chosen)).median_abs_log_error;
+  const looWithoutGrowth = summarise(looErrors(false, chosen)).median_abs_log_error;
+  const growthKept =
+    wfWithoutGrowth > fullWf.median_abs_log_error &&
+    looWithoutGrowth < fullLoo.median_abs_log_error * 1.05;
   const terms = {
-    growth: termDecision('growth'),
-    maturity: termDecision('maturity'),
-    breadth: termDecision('breadth'),
+    growth: {
+      kept: growthKept,
+      walk_forward_without: wfWithoutGrowth,
+      leave_one_out_without: looWithoutGrowth,
+    },
   };
-  const flags: TermFlags = {
-    growth: terms.growth.kept,
-    maturity: terms.maturity.kept,
-    breadth: terms.breadth.kept,
-  };
+  const flags: TermFlags = { growth: terms.growth.kept };
   const eff = effectiveModel(model, flags, chosen);
-  // Re-measure the final effective model (terms dropped) for the record.
-  const finalWf = summarise(wfErrors(flags, chosen));
-  const finalLoo = summarise(looErrors(flags, chosen));
-  const looResiduals = looErrors(flags, chosen);
-  const wfResiduals = wfErrors(flags, chosen);
+  // Re-measure the final effective model (growth dropped, if dropped) for the record.
+  const finalWf = summarise(wfErrors(flags.growth, chosen));
+  const finalLoo = summarise(looErrors(flags.growth, chosen));
+  const looResiduals = looErrors(flags.growth, chosen);
+  const wfResiduals = wfErrors(flags.growth, chosen);
 
   return {
     traded_count: traded.length,
@@ -451,9 +437,7 @@ export function placeboValue(
   flags: TermFlags,
   growthWeight: number,
 ): { walk_forward_median: number; leave_one_out_median: number } {
-  const traded = snapshot.protocols.filter(
-    (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= model.peer_min_tvl,
-  );
+  const traded = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0);
   const mcaps = traded.map((p) => p.mcap_usd as number);
   let s = 42;
   const next = (): number => {
@@ -483,14 +467,14 @@ export function placeboValue(
   const test = dated.slice(cut);
   const wf = summarise(
     test.map((p) =>
-      logError(predictWith(p, snapshot.as_of, train, model, flags, growthWeight), p.mcap_usd as number),
+      logError(predictWith(p, snapshot.as_of, train, model, flags.growth, growthWeight), p.mcap_usd as number),
     ),
   );
   const loo = summarise(
     shuffled.map((p, i) => {
       const others = shuffled.filter((_, j) => j !== i);
       return logError(
-        predictWith(p, snapshot.as_of, others, model, flags, growthWeight),
+        predictWith(p, snapshot.as_of, others, model, flags.growth, growthWeight),
         p.mcap_usd as number,
       );
     }),
@@ -505,11 +489,7 @@ export function validateAll(snapshot: Snapshot, model: ModelConstants): Validati
   const placebo = placeboValue(
     snapshot,
     model,
-    {
-      growth: v.terms.growth.kept,
-      maturity: v.terms.maturity.kept,
-      breadth: v.terms.breadth.kept,
-    },
+    { growth: v.terms.growth.kept },
     v.chosen_growth_weight,
   );
   const residuals = [...v.rangeInputs.looResiduals].sort((a, b) => a - b);

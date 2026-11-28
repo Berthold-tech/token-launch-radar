@@ -1,4 +1,4 @@
-// Token Radar — radar-4 entry (Node 22, standard library only).
+// Token Radar — radar-5 entry (Node 22, standard library only).
 //
 // Reads the sealed snapshot, scores every rankable pre-token protocol
 // with the model in lib/model.ts, writes the ranked board to
@@ -53,7 +53,7 @@ const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
 const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
 
-// radar-4: validate first, then build with the fitted model. The
+// radar-5: validate first, then build with the fitted model. The
 // validation is deterministic, so two runs still write the same bytes.
 const validation = validateAll(snapshot, MODEL);
 const summary: ValidationSummary = {
@@ -70,8 +70,11 @@ const summary: ValidationSummary = {
   chosen_growth_weight: validation.chosen_growth_weight,
   terms_kept: {
     growth: validation.terms.growth.kept,
-    maturity: validation.terms.maturity.kept,
-    breadth: validation.terms.breadth.kept,
+    // Maturity and breadth are not terms in the radar-5 model at all:
+    // the offline dual-set experiment dropped them, so they are false
+    // here by design, not by a runtime toggle.
+    maturity: false,
+    breadth: false,
   },
   odds_use_age: validation.odds.use_age,
   odds_walk_forward_auc: validation.odds.walk_forward_auc,
@@ -145,8 +148,8 @@ const heat = board.filter((r) => r.heat).length;
 const floored = board.filter((r) => r.no_launch_floor).length;
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${board.length - snapshot.watchlist.length} early, ${heat} heat)\n` +
-    `token radar: peer overall ${radar.peer_table.overall_median} from ${radar.peer_table.overall_traded} traded protocols\n` +
-    `token radar: validation: walk-forward median |log error| ${validation.full.walk_forward.median_abs_log_error} (flat ${validation.flat.walk_forward.median_abs_log_error}), leave-one-out ${validation.full.leave_one_out.median_abs_log_error} (flat ${validation.flat.leave_one_out.median_abs_log_error}); growth weight ${validation.chosen_growth_weight}, terms kept growth=${validation.terms.growth.kept} maturity=${validation.terms.maturity.kept} breadth=${validation.terms.breadth.kept}\n` +
+    `token radar: size curve ln(mcap) = ${radar.size_curve.intercept} + ${radar.size_curve.slope} * ln(TVL), fitted on ${radar.size_curve.traded} traded protocols (OLS slope ${radar.size_curve.ols_slope}, residual sd ${radar.size_curve.residual_sd})\n` +
+    `token radar: validation: walk-forward median |log error| ${validation.full.walk_forward.median_abs_log_error} (flat ${validation.flat.walk_forward.median_abs_log_error}), leave-one-out ${validation.full.leave_one_out.median_abs_log_error} (flat ${validation.flat.leave_one_out.median_abs_log_error}); growth weight ${validation.chosen_growth_weight}, growth kept=${validation.terms.growth.kept}\n` +
     `token radar: odds: walk-forward AUC ${validation.odds.walk_forward_auc}, log-loss ${validation.odds.walk_forward_log_loss} (base ${validation.odds.base_log_loss}), age in model=${validation.odds.use_age}; P10–P90 log band [${validation.range.log_q10}, ${validation.range.log_q90}], walk-forward coverage ${validation.range.walk_forward_coverage}\n` +
     `token radar: ledger ${radar.ledger.ranked} ranked + ${radar.ledger.live_total} live + ${radar.ledger.excluded_total} excluded = ${radar.ledger.total}; ${floored} rows on the no-launch floor\n` +
     `token radar: top expected: ${board.slice(0, 3).map((r) => `${r.name} $${r.implied_value_usd}`).join(', ')}\n` +

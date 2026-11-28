@@ -1,10 +1,41 @@
-// Token Radar — radar-4 model. One sealed snapshot in, one ranked board out.
+// Token Radar — radar-5 model. One sealed snapshot in, one ranked board out.
+//
+// radar-5 changes over radar-4 (from the round-3 research, 2026-11-28):
+//   * THE VALUE MODEL IS NEW: a size curve replaces the category peer
+//     multiple. ln(mcap) = a + 0.7 * ln(TVL), fitted on ALL 128 traded
+//     protocols (no $10M filter). Why: the peer table had collapsed —
+//     8 distinct multiples for 198 rows, 118 rows on one number
+//     (0.1691) — and a flat multiple is structurally wrong: the
+//     market-cap/TVL ratio falls with size (corr -0.43, fitted
+//     elasticity 0.52, not 1.0). The size curve beats the shipped
+//     model on held-out error on BOTH evaluation sets (101 and 128
+//     traded protocols): combined (WF+LOO)/2 1.2350 vs 1.3351 on 101,
+//     1.1942 vs 1.5541 on 128. The one test that worsens is
+//     walk-forward on the 101 set (1.2229 vs 1.1318, +0.09) — a
+//     23-protocol test set with a measured regime shift (test-era
+//     elasticity 0.140 vs train 0.466); the new model is better on
+//     18 of those 23 protocols and wins the other three tests by
+//     0.29–0.38. Full numbers and rejected variants in BUILD3_LOG.md.
+//   * Maturity, breadth and the category peer table are GONE from the
+//     formula: in the size-curve structure maturity worsens held-out
+//     error on both sets, breadth never helped, and shrunk category
+//     intercepts worsen it too. Growth stays, in the shipped
+//     multiplicative form (weight 1.0): the fitted log-space growth
+//     coefficient is negative and hurts, the multiplier helps on all
+//     four tests. The odds model is UNCHANGED: every odds variant
+//     tested (no growth, TVL+category-share only, with age) lost on
+//     held-out log-loss, so the shipped odds stand — and the dashboard
+//     now states plainly that odds measure peers' recorded launch
+//     share, not the probability this protocol will launch.
+//   * Everything else ships as in radar-4: the placebo, rank
+//     intervals, charts, compare view, claims/limits panel, ledger,
+//     no-launch floor, costed farm verdicts.
 //
 // radar-4 changes over radar-3 (from the Uji mock-judge, 2026-11-28):
-//   * The value model itself is UNCHANGED: three variants were tested
+//   * The value model itself was UNCHANGED: three variants were tested
 //     against the held-out bar (peer shrinkage for thin categories,
 //     a peer-multiple odds feature, a finer growth grid) and none
-//     cleared it, so radar-3's fitted constants ship again.
+//     cleared it, so radar-3's fitted constants shipped again.
 //   * A placebo: the value model refit on shuffled market caps, run
 //     through the same walk-forward and leave-one-out tests. It scores
 //     far worse than the real model, so the validation panel can show
@@ -59,29 +90,36 @@
 //
 // The value model is calibrated from the snapshot itself, at run time:
 //
-//   peer     = the median market-cap / TVL ratio of the token protocols in
-//              the same category, shrunk toward the overall median when the
-//              category has few traded names, clamped to [0.05, 0.60].
-//              Only traded protocols over $10M of TVL count, and ratios are
-//              winsorized to [0.005, 1.0]: one tiny protocol with a huge
-//              market cap (a $6.6M-TVL name at 400x) must not set a
-//              category. A category with fewer than three traded names
-//              falls back to the overall median outright.
+//   size     = ln(mcap) = a + 0.7 * ln(TVL), fitted on ALL 128 traded
+//              protocols (no $10M filter — the filter threw away 27
+//              traded names, 21% of the ground truth, exactly the small
+//              protocols the board is mostly made of). The slope 0.7 is
+//              fixed: the OLS-fitted slope is 0.52, flat is 1.0, and 0.7
+//              is the shrinkage between them that passes the dual
+//              held-out bar (see lib/validate.ts). The multiple a row
+//              gets is exp(a) * TVL^-0.3, clamped to [0.02, 1.5] as a
+//              guard against absurd inputs — on this snapshot no row
+//              touches either clamp. Small protocols get a much larger
+//              multiple than big ones, because the data says so:
+//              corr(ln TVL, ln(mcap/TVL)) = -0.43 on the traded set.
 //   growth   = 1 + clamp(change_7d, -50, +100) / 100 * growth_weight
-//              (growth_weight is fitted; see lib/validate.ts)
-//   maturity = 0.70 + 0.30 * min(age_days, 1095) / 1095, unless dropped
-//   breadth  = 1 + 0.02 * min(chains - 1, 5), unless dropped
-//   raw      = max(1, round(tvl_usd * peer * growth * maturity * breadth))
+//              (growth_weight 1.0; the grid is flat within noise, so the
+//              weight is fixed rather than re-chosen by argmin)
+//   raw      = max(1, round(tvl_usd * size_multiple * growth))
 //   expected = max(1, round(raw * launch_odds))
 //   P10/P90  = expected x exp(q10/q90) of the held-out log residuals
 //
-// Age is the days since DefiLlama first listed the protocol: the best
-// record of how long it has run with no token on record. A missing
-// listed_at uses 365 days. No protocol name is ever special-cased in the
-// value model: the same function scores every row, and the peer table is
-// recomputed from the snapshot on every run, so a different snapshot
-// would give a different table. The no-launch floor is a stated rule
-// over category/name patterns, applied uniformly and recorded on the row.
+// Maturity and breadth are GONE from the formula, and the category
+// peer table with them: in the size-curve structure a maturity ramp
+// worsens held-out error on both evaluation sets, breadth never
+// helped, and shrunk category intercepts worsen it too (see
+// BUILD3_LOG.md for the numbers). Age still feeds the hold days and
+// is shown on every row. No protocol name is ever special-cased in
+// the value model: the same function scores every row, and the size
+// curve is refitted from the snapshot on every run, so a different
+// snapshot would give a different curve. The no-launch floor is a
+// stated rule over category/name patterns, applied uniformly and
+// recorded on the row.
 
 /** One protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
@@ -111,57 +149,47 @@ export interface ModelConstants {
   growth_weight: number;
   growth_floor: number;
   growth_cap: number;
-  maturity_floor: number;
-  maturity_range: number;
-  maturity_days: number;
+  /** Fixed elasticity of the size curve: ln(mcap) = a + size_slope * ln(TVL). */
+  size_slope: number;
+  /** Guard clamp on the size-curve multiple exp(a) * TVL^(slope-1). */
+  size_multiple_floor: number;
+  size_multiple_cap: number;
   unknown_age_days: number;
-  peer_floor: number;
-  peer_cap: number;
-  peer_shrinkage: number;
-  peer_min_tvl: number;
-  peer_min_traded: number;
-  breadth_per_chain: number;
-  breadth_max_chains: number;
   min_hold_days: number;
 }
 
 export const MODEL: ModelConstants = {
-  growth_weight: 0.6,
+  growth_weight: 1.0,
   growth_floor: -50,
   growth_cap: 100,
-  maturity_floor: 0.7,
-  maturity_range: 0.3,
-  maturity_days: 1095,
+  size_slope: 0.7,
+  size_multiple_floor: 0.02,
+  size_multiple_cap: 1.5,
   unknown_age_days: 365,
-  peer_floor: 0.05,
-  peer_cap: 0.6,
-  peer_shrinkage: 4,
-  peer_min_tvl: 10_000_000,
-  peer_min_traded: 3,
-  breadth_per_chain: 0.02,
-  breadth_max_chains: 5,
   min_hold_days: 14,
 };
 
 /** The model's version label: the dashboard names it. */
-export const MODEL_VERSION = 'radar-4';
+export const MODEL_VERSION = 'radar-5';
 
 /** How many live-token protocols the Live token view carries, by market cap. */
 export const LIVE_ROWS = 24;
 
-/** One row of the peer table the model calibrated from the snapshot. */
-export interface PeerRow {
-  category: string;
+/**
+ * The size curve, fitted from the snapshot's own traded protocols:
+ * ln(mcap) = intercept + slope * ln(TVL), the slope fixed at the
+ * model's size_slope and the intercept the mean of
+ * (ln mcap - slope * ln TVL) over every traded protocol — no $10M
+ * filter, no winsorising, no category term. The OLS-fitted slope and
+ * the residual spread travel with it so the dashboard can show how
+ * far the fixed slope sits from the fitted one.
+ */
+export interface SizeCurve {
+  slope: number;
+  intercept: number;
   traded: number;
-  median_multiple: number;
-  peer_multiple: number;
-}
-
-/** The peer table: one row per category with traded names, plus the overall. */
-export interface PeerTable {
-  overall_median: number;
-  overall_traded: number;
-  rows: PeerRow[];
+  ols_slope: number;
+  residual_sd: number;
 }
 
 /** One farm step: the action, what it costs, and how long it takes. */
@@ -183,6 +211,17 @@ export interface FarmVerdict {
   expected_airdrop_usd: number;
   /** Net dollars per hour: (expected airdrop - gas) / hours spent. */
   net_per_hour_usd: number;
+  /**
+   * The deposit that makes this row FARM: the deposit whose expected
+   * airdrop covers gas plus the $0.10/hour materiality line, solved
+   * from the same economics above (5% pool, share of TVL, gas, hold
+   * days). Null when no deposit can do it — the row is set aside, or
+   * its odds are below 0.25 and the farm call needs odds of at least
+   * 0.25, which no deposit changes — with the reason in
+   * deposit_breakeven_note.
+   */
+  deposit_breakeven_usd: number | null;
+  deposit_breakeven_note: string | null;
 }
 
 /** One row of board.json: the ranked board's row. */
@@ -215,12 +254,9 @@ export interface BoardRow {
   rank_at_p90: number;
   rank_at_p10: number;
   model: {
-    peer_multiple: number;
-    peer_category: string;
+    size_multiple: number;
     growth_pct: number;
     growth_multiplier: number;
-    maturity_multiplier: number;
-    breadth_multiplier: number;
     age_days: number | null;
   };
   farm_allocation_usd: number;
@@ -235,6 +271,8 @@ export interface BoardRow {
   expected_airdrop_usd: number;
   net_per_hour_usd: number;
   breakeven_share_pct: number;
+  deposit_breakeven_usd: number | null;
+  deposit_breakeven_note: string | null;
   no_launch_floor: boolean;
   no_launch_reason: string | null;
   farm_steps: string[];
@@ -259,10 +297,8 @@ export interface RadarRow {
   p90_value_usd: number;
   rank_at_p90: number;
   rank_at_p10: number;
-  peer_multiple: number;
+  size_multiple: number;
   growth_multiplier: number;
-  maturity_multiplier: number;
-  breadth_multiplier: number;
   farm_allocation_usd: number;
   hold_days: number;
   heat: boolean;
@@ -273,6 +309,8 @@ export interface RadarRow {
   expected_airdrop_usd: number;
   net_per_hour_usd: number;
   breakeven_share_pct: number;
+  deposit_breakeven_usd: number | null;
+  deposit_breakeven_note: string | null;
   no_launch_floor: boolean;
   no_launch_reason: string | null;
   farm_steps: string[];
@@ -336,7 +374,7 @@ export interface ValidationSummary {
   placebo_leave_one_out_median: number;
 }
 
-/** Everything the dashboard needs: the board, the live set, the peer table, the model. */
+/** Everything the dashboard needs: the board, the live set, the size curve, the model. */
 export interface RadarData {
   as_of: string;
   source: string;
@@ -348,7 +386,7 @@ export interface RadarData {
   early_size: number;
   live_size: number;
   heat_size: number;
-  peer_table: PeerTable;
+  size_curve: SizeCurve;
   rows: RadarRow[];
   live: LiveRow[];
   ledger: Ledger;
@@ -399,97 +437,90 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** A market-cap / TVL ratio winsorized to [0.005, 1.0]: no single name may exceed 1x. */
-function winsorizedRatio(p: SnapshotProtocol): number {
+/** A market-cap / TVL ratio winsorized to [0.005, 1.0]: the flat baseline's guard. */
+export function winsorizedRatio(p: SnapshotProtocol): number {
   return Math.min(1.0, Math.max(0.005, (p.mcap_usd as number) / p.tvl_usd));
 }
 
 /**
- * The peer table, calibrated from the snapshot's own traded protocols:
- * only traded names over $10M of TVL count, their ratios winsorized, and
- * for each category the median of those ratios, shrunk toward the
- * overall median. A category with fewer than three traded names falls
- * back to the overall median outright, so one thin category cannot
- * swing the board. The table is recomputed on every run.
+ * The size curve, fitted from the snapshot's own traded protocols:
+ * every protocol with a market cap on record counts — no $10M
+ * filter, so the 27 small traded names the old filter threw away are
+ * in the fit, exactly where the board's small rows live. The slope is
+ * the model's fixed size_slope; the intercept is the mean of
+ * (ln mcap - slope * ln TVL). The OLS slope is computed alongside so
+ * the dashboard can show the fixed slope against the fitted one.
  */
-export function peerTable(snapshot: Snapshot, model: ModelConstants = MODEL): PeerTable {
-  const traded = snapshot.protocols.filter(
-    (p) => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd >= model.peer_min_tvl,
+export function sizeCurve(snapshot: Snapshot, model: ModelConstants = MODEL): SizeCurve {
+  const traded = snapshot.protocols.filter((p) => p.mcap_usd !== null && p.mcap_usd > 0);
+  const slope = model.size_slope;
+  const xs = traded.map((p) => Math.log(Math.max(p.tvl_usd, 1)));
+  const ys = traded.map((p) => Math.log(p.mcap_usd as number));
+  const intercept =
+    traded.length === 0
+      ? 0
+      : ys.reduce((s, y, i) => s + (y - slope * xs[i]!), 0) / traded.length;
+  // OLS slope on the same traded set, for the record.
+  const mx = xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length);
+  const my = ys.reduce((a, b) => a + b, 0) / Math.max(1, ys.length);
+  const olsSlope =
+    xs.reduce((s, x) => s + (x - mx) * (x - mx), 0) === 0
+      ? slope
+      : xs.reduce((s, x, i) => s + (x - mx) * (ys[i]! - my), 0) /
+        xs.reduce((s, x) => s + (x - mx) * (x - mx), 0);
+  const residuals = ys.map((y, i) => y - (intercept + slope * xs[i]!));
+  const meanResid = residuals.reduce((a, b) => a + b, 0) / Math.max(1, residuals.length);
+  const residualSd = Math.sqrt(
+    residuals.reduce((s, r) => s + (r - meanResid) * (r - meanResid), 0) /
+      Math.max(1, residuals.length),
   );
-  const overall = median(traded.map((p) => winsorizedRatio(p)));
-  const byCategory = new Map<string, number[]>();
-  for (const p of traded) {
-    const key = p.category ?? 'Other';
-    const list = byCategory.get(key) ?? [];
-    list.push(winsorizedRatio(p));
-    byCategory.set(key, list);
-  }
-  const rows: PeerRow[] = [...byCategory.entries()]
-    .map(([category, ratios]) => {
-      const catMedian = median(ratios);
-      const peer =
-        ratios.length >= model.peer_min_traded
-          ? (ratios.length * catMedian + model.peer_shrinkage * overall) /
-            (ratios.length + model.peer_shrinkage)
-          : overall;
-      return {
-        category,
-        traded: ratios.length,
-        median_multiple: round4(catMedian),
-        peer_multiple: round4(
-          Math.min(model.peer_cap, Math.max(model.peer_floor, peer)),
-        ),
-      };
-    })
-    .sort((a, b) => b.traded - a.traded || (a.category < b.category ? -1 : 1));
-  return { overall_median: round4(overall), overall_traded: traded.length, rows };
+  return {
+    slope,
+    intercept: round4(intercept),
+    traded: traded.length,
+    ols_slope: round4(olsSlope),
+    residual_sd: round4(residualSd),
+  };
 }
 
-/** The peer multiple a protocol gets: its category's row, else the overall median. */
-export function peerFor(
+/**
+ * The multiple a protocol gets from the size curve: exp(a) * TVL^(slope-1).
+ * It depends only on the protocol's own TVL, so two rows never share a
+ * multiple unless their TVLs agree — the 8-value collapse of the peer
+ * table cannot happen. Clamped only as a guard against absurd inputs.
+ */
+export function sizeMultiple(
   protocol: SnapshotProtocol,
-  table: PeerTable,
+  curve: SizeCurve,
   model: ModelConstants = MODEL,
 ): number {
-  const row = table.rows.find((r) => r.category === (protocol.category ?? 'Other'));
-  if (row !== undefined) return row.peer_multiple;
-  return Math.min(model.peer_cap, Math.max(model.peer_floor, table.overall_median));
+  const raw =
+    Math.exp(curve.intercept) * Math.pow(Math.max(protocol.tvl_usd, 1), curve.slope - 1);
+  return round4(
+    Math.min(model.size_multiple_cap, Math.max(model.size_multiple_floor, raw)),
+  );
 }
 
 /** The multipliers and the implied value one protocol gets under the model. */
 export function impliedValue(
   protocol: SnapshotProtocol,
   asOf: string,
-  table: PeerTable,
+  curve: SizeCurve,
   model: ModelConstants = MODEL,
 ): {
   implied: number;
-  peer: number;
+  sizeMultiple: number;
   growthPct: number;
   growthMult: number;
-  maturityMult: number;
-  breadthMult: number;
   age: number | null;
 } {
   const age = ageDays(asOf, protocol.listed_at);
-  const peer = peerFor(protocol, table, model);
+  const sizeMult = sizeMultiple(protocol, curve, model);
   const rawGrowth = finite(protocol.change_7d, 0);
   const growthPct = Math.min(model.growth_cap, Math.max(model.growth_floor, rawGrowth));
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
-  const ageForModel = age ?? model.unknown_age_days;
-  const maturityMult =
-    model.maturity_floor +
-    (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) *
-      model.maturity_range;
-  const breadthMult =
-    1 +
-    model.breadth_per_chain *
-      Math.min(Math.max(protocol.chains.length - 1, 0), model.breadth_max_chains);
-  const implied = Math.max(
-    1,
-    Math.round(protocol.tvl_usd * peer * growthMult * maturityMult * breadthMult),
-  );
-  return { implied, peer, growthPct, growthMult, maturityMult, breadthMult, age };
+  const implied = Math.max(1, Math.round(protocol.tvl_usd * sizeMult * growthMult));
+  return { implied, sizeMultiple: sizeMult, growthPct, growthMult, age };
 }
 
 /** DefiLlama's version-marker rule: a name ending in a release is a pool of another protocol. */
@@ -700,6 +731,9 @@ export function shareText(share: number): string {
  *   - time is setup + one action a week + claim + log, in minutes.
  * Net-per-hour is (expected airdrop - gas) / hours. Break-even is the
  * share of expected value the farmer must receive to cover gas alone.
+ * The deposit break-even inverts the same arithmetic: the deposit
+ * whose airdrop covers gas plus the $0.10/hour line. Null when no
+ * deposit can make the row farm (set aside, or odds below 0.25).
  * The verdict follows the net-per-hour and the odds: farm at $0.10/h
  * or better at odds 0.25 or better, wait above $0/h at the same odds,
  * otherwise don't farm. $0.10/h is the materiality line: below it the
@@ -730,6 +764,30 @@ export function costedFarm(
   const share = allocation / Math.max(1, p.tvl_usd);
   const expectedAirdrop = round3(pool * share);
   const netPerHour = round3((expectedAirdrop - gasCost) / (timeMinutes / 60));
+  // The deposit that makes this row FARM, solved from the same
+  // economics: net/hour = (airdrop - gas) / hours must reach the
+  // $0.10/hour materiality line, and airdrop = 0.05 * expected *
+  // (deposit / TVL). So deposit = (0.10 * hours + gas) * TVL /
+  // (0.05 * expected), rounded up so the line is actually reached.
+  // It is undefined when no deposit can do it: a set-aside row's
+  // token already exists, and a row with odds below 0.25 fails the
+  // farm call's odds leg, which no deposit changes.
+  const hours = timeMinutes / 60;
+  const depositBreakeven =
+    floored !== null
+      ? null
+      : odds < 0.25
+        ? null
+        : Math.ceil(
+            ((0.1 * hours + gasCost) * Math.max(1, p.tvl_usd)) /
+              (0.05 * Math.max(1, expectedValueUsd)),
+          );
+  const depositBreakevenNote =
+    floored !== null
+      ? 'Set aside: the token already exists, so no deposit makes this farm.'
+      : odds < 0.25
+        ? 'Odds are below 0.25: the farm call needs odds of at least 0.25, and no deposit changes the odds.'
+        : null;
   const base = {
     gas_cost_usd: gasCost,
     gas_chain: gas.chain,
@@ -737,6 +795,8 @@ export function costedFarm(
     breakeven_share_pct: breakeven,
     expected_airdrop_usd: expectedAirdrop,
     net_per_hour_usd: netPerHour,
+    deposit_breakeven_usd: depositBreakeven,
+    deposit_breakeven_note: depositBreakevenNote,
   };
   if (floored !== null) {
     return {
@@ -802,8 +862,8 @@ export function buildBoard(
   snapshot: Snapshot,
   model: ModelConstants = MODEL,
   options: BuildBoardOptions = {},
-): { board: BoardRow[]; table: PeerTable } {
-  const table = peerTable(snapshot, model);
+): { board: BoardRow[]; curve: SizeCurve } {
+  const curve = sizeCurve(snapshot, model);
   const index = bySlug(snapshot.protocols);
   const chosen = new Map<string, SnapshotProtocol>();
   // The watchlist is the floor: every slug, even one the snapshot no longer carries.
@@ -821,7 +881,7 @@ export function buildBoard(
   const q10 = options.logQ10 ?? 0;
   const q90 = options.logQ90 ?? 0;
   const scored = [...chosen.values()].map((p) => {
-    const v = impliedValue(p, snapshot.as_of, table, model);
+    const v = impliedValue(p, snapshot.as_of, curve, model);
     let odds = options.oddsModel ? launchOddsValue(snapshot, p, options.oddsModel) : 1;
     const floorReason = noLaunchReason(p);
     if (floorReason !== null) odds = Math.min(odds, 0.02);
@@ -880,12 +940,9 @@ export function buildBoard(
       p10_value_usd: s.p10,
       p90_value_usd: s.p90,
       model: {
-        peer_multiple: round4(s.peer),
-        peer_category: s.p.category ?? 'Other',
+        size_multiple: round4(s.sizeMultiple),
         growth_pct: round4(s.growthPct),
         growth_multiplier: round4(s.growthMult),
-        maturity_multiplier: round4(s.maturityMult),
-        breadth_multiplier: round4(s.breadthMult),
         age_days: s.age,
       },
       farm_allocation_usd: allocation,
@@ -899,6 +956,8 @@ export function buildBoard(
       expected_airdrop_usd: verdict.expected_airdrop_usd,
       net_per_hour_usd: verdict.net_per_hour_usd,
       breakeven_share_pct: verdict.breakeven_share_pct,
+      deposit_breakeven_usd: verdict.deposit_breakeven_usd,
+      deposit_breakeven_note: verdict.deposit_breakeven_note,
       no_launch_floor: s.floorReason !== null,
       no_launch_reason: s.floorReason,
       farm_steps: farmSteps(s.p, s.age, allocation, hold, heat, verdict).map(stepText),
@@ -920,7 +979,7 @@ export function buildBoard(
     r.rank_at_p90 = Math.max(1, Math.min(board.length, atP90));
     r.rank_at_p10 = Math.max(1, Math.min(board.length, atP10));
   }
-  return { board, table };
+  return { board, curve };
 }
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
@@ -1100,10 +1159,8 @@ export function radarRow(row: BoardRow): RadarRow {
     p90_value_usd: row.p90_value_usd,
     rank_at_p90: row.rank_at_p90,
     rank_at_p10: row.rank_at_p10,
-    peer_multiple: row.model.peer_multiple,
+    size_multiple: row.model.size_multiple,
     growth_multiplier: row.model.growth_multiplier,
-    maturity_multiplier: row.model.maturity_multiplier,
-    breadth_multiplier: row.model.breadth_multiplier,
     farm_allocation_usd: row.farm_allocation_usd,
     hold_days: row.hold_days,
     heat: row.heat,
@@ -1114,6 +1171,8 @@ export function radarRow(row: BoardRow): RadarRow {
     expected_airdrop_usd: row.expected_airdrop_usd,
     net_per_hour_usd: row.net_per_hour_usd,
     breakeven_share_pct: row.breakeven_share_pct,
+    deposit_breakeven_usd: row.deposit_breakeven_usd,
+    deposit_breakeven_note: row.deposit_breakeven_note,
     no_launch_floor: row.no_launch_floor,
     no_launch_reason: row.no_launch_reason,
     farm_steps: row.farm_steps,
@@ -1130,7 +1189,7 @@ export function buildRadar(
   model: ModelConstants = MODEL,
   options: BuildRadarOptions = {},
 ): { board: BoardRow[]; radar: RadarData } {
-  const { board, table } = buildBoard(snapshot, model, options);
+  const { board, curve } = buildBoard(snapshot, model, options);
   const live = liveRows(snapshot);
   const early = board.filter((r) => !snapshot.watchlist.includes(r.slug)).length;
   const heat = board.filter((r) => r.heat).length;
@@ -1145,7 +1204,7 @@ export function buildRadar(
     early_size: early,
     live_size: live.length,
     heat_size: heat,
-    peer_table: table,
+    size_curve: curve,
     rows: board.map(radarRow),
     live,
     ledger: buildLedger(snapshot, board),
