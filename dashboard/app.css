@@ -1,4 +1,3 @@
-/* Token Radar dashboard. */
 :root {
   --bg: #0b1220;
   --panel: #111c2e;
@@ -22,7 +21,7 @@ body {
 }
 .skip { position: absolute; left: -999px; top: 0; background: var(--amber); color: #111; padding: 8px 12px; }
 .skip:focus { left: 8px; top: 8px; z-index: 20; }
-.shell { max-width: 1060px; margin: 0 auto; padding: 20px 18px 48px; }
+.shell { max-width: 1200px; margin: 0 auto; padding: 20px 18px 48px; }
 .top { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 800; letter-spacing: .2px; }
 .mark { width: 14px; height: 14px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 4px var(--amber-soft); }
@@ -50,7 +49,7 @@ body {
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 caption { text-align: left; padding-bottom: 8px; }
-th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th, td { padding: 9px 8px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th button { background: none; border: 0; color: var(--muted); font: inherit; cursor: pointer; padding: 0; }
 th button:hover { color: var(--text); }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -70,7 +69,7 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
   padding: 10px 12px; font-family: ui-monospace, Menlo, Consolas, monospace;
   font-size: 13px; overflow-x: auto; white-space: pre; margin: 10px 0;
 }
-.strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+.strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 14px; }
 .chip { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
 .chip span { display: block; color: var(--muted); font-size: 12px; }
 .chip b { font-size: 16px; }
@@ -115,7 +114,7 @@ tbody tr[data-selected="true"] { background: var(--amber-soft); }
 .limits { margin: 6px 0 0; padding-left: 20px; font-size: 14px; }
 .limits li { margin-bottom: 6px; }
 .lab-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin: 10px 0; }
-.lab-grid .field input[type="range"] { background: none; border: 0; padding: 0; min-width: 0; width: 100%; }
+.field input[type="range"] { background: none; border: 0; padding: 0; min-width: 0; width: 100%; }
 .lab-dl { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 @media (max-width: 700px) {
   .lede h1 { font-size: 22px; }
